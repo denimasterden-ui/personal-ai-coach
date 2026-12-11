@@ -17,6 +17,7 @@ whisper-large-v3 → text → POST /session (the coaching brain) → stream answ
 
 import asyncio
 import hashlib
+import html
 import json
 import os
 import re
@@ -352,12 +353,29 @@ def _tour_nav_keyboard(step: int):
     return {"inline_keyboard": [row]}
 
 
+def _md_to_tg_html(text: str) -> str:
+    """The model writes markdown; Telegram without parse_mode shows it raw —
+    «звёздочки, решёточки» (user feedback 11.12.2026). Map the subset the coach
+    uses onto Telegram HTML: headings and **bold** → <b>, *italic* → <i>,
+    list markers → •, horizontal rules dropped."""
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = re.sub(r"(?m)^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*\n?", "", text)
+    text = re.sub(r"(?m)^#{1,6}[ \t]+(.+?)[ \t#]*$", r"<b>\1</b>", text)
+    text = re.sub(r"(?m)^([ \t]*)[-*][ \t]+", r"\1• ", text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"__(.+?)__", r"<b>\1</b>", text)
+    text = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"<i>\1</i>", text)
+    text = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 async def _send_text(client, chat_id, text, **kw):
     """Split text over 4096 chars on line boundaries and send as several messages —
     a rich /memory profile or a long coach answer would otherwise silently 400.
     reply_markup, if given, is attached only to the last chunk."""
     if not text:
         return
+    text = _md_to_tg_html(text)
     reply_markup = kw.pop("reply_markup", None)
     while text:
         if len(text) <= TG_MAX:
@@ -370,7 +388,11 @@ async def _send_text(client, chat_id, text, **kw):
         extra = dict(kw)
         if not text and reply_markup is not None:  # last chunk only
             extra["reply_markup"] = reply_markup
-        await _tg(client, "sendMessage", chat_id=chat_id, text=chunk, **extra)
+        r = await _tg(client, "sendMessage", chat_id=chat_id, text=chunk,
+                      parse_mode="HTML", **extra)
+        if not r.get("ok"):  # malformed markup (e.g. a tag split at TG_MAX) — send it plain
+            plain = html.unescape(re.sub(r"</?(?:b|i|code)>", "", chunk))
+            await _tg(client, "sendMessage", chat_id=chat_id, text=plain, **extra)
 
 
 async def _ask_brain(client, tenant_id, session_id, text, model=None, turn_id=None, light_intro=False) -> str:

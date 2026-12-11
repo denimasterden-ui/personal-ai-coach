@@ -143,7 +143,7 @@ async def test_portrait_command_sends_text_and_markdown_file(monkeypatch):
 
     await bot._command(client, 7, "/portrait")
 
-    assert sent == [("sendMessage", {"chat_id": 7, "text": "Твой связный портрет"})]
+    assert sent == [("sendMessage", {"chat_id": 7, "text": "Твой связный портрет", "parse_mode": "HTML"})]
     assert client.posts[0][1]["files"]["document"][0] == "aicoach-portrait.md"
     assert "Твой связный портрет" in client.posts[0][1]["files"]["document"][1].decode()
 
